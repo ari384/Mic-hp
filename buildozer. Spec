@@ -1,8 +1,8 @@
 [app]
 
-title = Mic hp untuk karaoke di tv android
-package.name = mickaraoke
-package.domain = org.mickaraoke
+title = Mic WiFi HP
+package.name = micwifihp
+package.domain = org.micwifihp
 
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
@@ -14,13 +14,11 @@ requirements = python3,kivy,pyjnius
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET, RECORD_AUDIO, 
+android.permissions = RECORD_AUDIO, INTERNET
 android.api = 33
 android.minapi = 21
 android.accept_sdk_license = True
 p4a.branch = develop
-
-services = karaokeservice:service.py:foreground
 
 [buildozer]
 
