@@ -1,6 +1,7 @@
 import socket
 import json
 import os
+import array
 from jnius import autoclass
 
 PythonService = autoclass('org.kivy.android.PythonService')
@@ -32,7 +33,7 @@ def keep_mic_alive(service):
     icon_id = service.getApplicationInfo().icon
     notification = builder \
         .setContentTitle("Mic WiFi HP Aktif") \
-        .setContentText("Mengirim suara ke TV...") \
+        .setContentText("Mengirim suara jernih ke TV...") \
         .setSmallIcon(icon_id) \
         .setOngoing(True) \
         .build()
@@ -48,6 +49,19 @@ def keep_mic_alive(service):
     wifi_lock.acquire()
 
     return wake_lock, wifi_lock
+
+def clean_gain(raw_bytes, gain=1.6):
+    """Penguatan volume lembut (1.6x) agar vokal jelas tanpa distorsi pecah"""
+    samples = array.array('h')
+    samples.frombytes(raw_bytes)
+    for i in range(len(samples)):
+        val = int(samples[i] * gain)
+        if val > 32767:
+            val = 32767
+        elif val < -32768:
+            val = -32768
+        samples[i] = val
+    return samples.tobytes()
 
 def start_mic_stream():
     service = PythonService.mService
@@ -65,16 +79,16 @@ def start_mic_stream():
     tv_port = 5005
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    # 22050Hz sangat ringan untuk Wi-Fi/Hotspot (tidak ada packet loss) tapi tetap jernih untuk vokal
+    # 22050Hz + chunk 4096 terbukti paling stabil di hotspot tanpa packet loss
     sample_rate = 22050
     channel_in = AudioFormat.CHANNEL_IN_MONO
     encoding = AudioFormat.ENCODING_PCM_16BIT
     min_buf = AudioRecord.getMinBufferSize(sample_rate, channel_in, encoding)
     chunk_size = 4096
 
-    # Gunakan CAMCORDER (5) karena di Android sumber ini memakai mikrofon utama dengan kualitas rekaman video paling alami & keras
+    # Gunakan MIC standar agar selalu diizinkan oleh semua tipe HP
     recorder = AudioRecord(
-        MediaRecorderAudioSource.CAMCORDER,
+        MediaRecorderAudioSource.MIC,
         sample_rate, channel_in, encoding, max(min_buf, chunk_size * 2)
     )
     recorder.startRecording()
@@ -84,7 +98,8 @@ def start_mic_stream():
         while True:
             bytes_read = recorder.read(audio_data, 0, chunk_size)
             if bytes_read > 0:
-                sock.sendto(bytes(audio_data[:bytes_read]), (tv_ip, tv_port))
+                boosted = clean_gain(bytes(audio_data[:bytes_read]), gain=1.6)
+                sock.sendto(boosted, (tv_ip, tv_port))
     except Exception as e:
         print("Error stream HP:", e)
     finally:
