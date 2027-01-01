@@ -1,6 +1,7 @@
 import socket
 import json
 import os
+import array
 from jnius import autoclass
 
 PythonService = autoclass('org.kivy.android.PythonService')
@@ -9,6 +10,7 @@ AudioRecord = autoclass('android.media.AudioRecord')
 AudioFormat = autoclass('android.media.AudioFormat')
 MediaRecorderAudioSource = autoclass('android.media.MediaRecorder$AudioSource')
 PowerManager = autoclass('android.os.PowerManager')
+WifiManager = autoclass('android.net.wifi.WifiManager')
 NotificationBuilder = autoclass('android.app.Notification$Builder')
 NotificationChannel = autoclass('android.app.NotificationChannel')
 NotificationManager = autoclass('android.app.NotificationManager')
@@ -30,8 +32,8 @@ def keep_mic_alive(service):
 
     icon_id = service.getApplicationInfo().icon
     notification = builder \
-        .setContentTitle("Mic WiFi HP Aktif") \
-        .setContentText("Mengirim suara ke TV di latar belakang...") \
+        .setContentTitle("Mic WiFi HP Aktif (HD)") \
+        .setContentText("Mengirim suara jernih ke TV...") \
         .setSmallIcon(icon_id) \
         .setOngoing(True) \
         .build()
@@ -41,13 +43,31 @@ def keep_mic_alive(service):
     power_manager = service.getSystemService(Context.POWER_SERVICE)
     wake_lock = power_manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MicHP::StreamWakeLock")
     wake_lock.acquire()
-    return wake_lock
+
+    # Kunci Wi-Fi agar tidak masuk mode hemat daya saat layar HP mati
+    wifi_manager = service.getApplicationContext().getSystemService(Context.WIFI_SERVICE)
+    wifi_lock = wifi_manager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "MicHP::WifiLock")
+    wifi_lock.acquire()
+
+    return wake_lock, wifi_lock
+
+def boost_volume(raw_bytes, gain=2.5):
+    """Menaikkan volume mikrofon secara bersih tanpa pecah (clipping limiter)"""
+    samples = array.array('h')
+    samples.frombytes(raw_bytes)
+    for i in range(len(samples)):
+        val = int(samples[i] * gain)
+        if val > 32767:
+            val = 32767
+        elif val < -32768:
+            val = -32768
+        samples[i] = val
+    return samples.tobytes()
 
 def start_mic_stream():
     service = PythonService.mService
-    wake_lock = keep_mic_alive(service)
+    wake_lock, wifi_lock = keep_mic_alive(service)
 
-    # Baca IP TV yang disimpan oleh main.py
     tv_ip = '10.55.24.151'
     config_path = os.path.join(service.getFilesDir().getAbsolutePath(), 'config.json')
     if os.path.exists(config_path):
@@ -60,28 +80,17 @@ def start_mic_stream():
     tv_port = 5005
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    # Kualitas CD (44.1kHz) agar karakter suara asli tidak berubah
-    sample_rate = 44100
+    # Gunakan 48000Hz (frekuensi asli hardware Android TV)
+    sample_rate = 48000
     channel_in = AudioFormat.CHANNEL_IN_MONO
     encoding = AudioFormat.ENCODING_PCM_16BIT
     min_buf = AudioRecord.getMinBufferSize(sample_rate, channel_in, encoding)
-    chunk_size = 2048  # ~23 milidetik per paket (jernih & latensi rendah)
+    chunk_size = 2048
 
-    # Gunakan UNPROCESSED (9) jika didukung HP agar suara asli tanpa filter robot
-    audio_source = 9 if BuildVersion.SDK_INT >= 24 else MediaRecorderAudioSource.MIC
     recorder = AudioRecord(
-        audio_source,
-        sample_rate, channel_in, encoding, max(min_buf, chunk_size * 2)
+        MediaRecorderAudioSource.MIC,
+        sample_rate, channel_in, encoding, max(min_buf, chunk_size * 4)
     )
-
-    # Fallback ke MIC standar jika sensor HP tidak mendukung UNPROCESSED
-    if recorder.getState() != AudioRecord.STATE_INITIALIZED:
-        recorder.release()
-        recorder = AudioRecord(
-            MediaRecorderAudioSource.MIC,
-            sample_rate, channel_in, encoding, max(min_buf, chunk_size * 2)
-        )
-
     recorder.startRecording()
     audio_data = bytearray(chunk_size)
 
@@ -89,7 +98,8 @@ def start_mic_stream():
         while True:
             bytes_read = recorder.read(audio_data, 0, chunk_size)
             if bytes_read > 0:
-                sock.sendto(bytes(audio_data[:bytes_read]), (tv_ip, tv_port))
+                loud_audio = boost_volume(bytes(audio_data[:bytes_read]), gain=2.5)
+                sock.sendto(loud_audio, (tv_ip, tv_port))
     except Exception as e:
         print("Error stream HP:", e)
     finally:
@@ -98,6 +108,8 @@ def start_mic_stream():
         sock.close()
         if wake_lock.isHeld():
             wake_lock.release()
+        if wifi_lock.isHeld():
+            wifi_lock.release()
 
 if __name__ == '__main__':
     start_mic_stream()
