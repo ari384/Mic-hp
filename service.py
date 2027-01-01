@@ -10,48 +10,45 @@ AudioRecord = autoclass('android.media.AudioRecord')
 AudioFormat = autoclass('android.media.AudioFormat')
 MediaRecorderAudioSource = autoclass('android.media.MediaRecorder$AudioSource')
 PowerManager = autoclass('android.os.PowerManager')
-WifiManager = autoclass('android.net.wifi.WifiManager')
 NotificationBuilder = autoclass('android.app.Notification$Builder')
 NotificationChannel = autoclass('android.app.NotificationChannel')
 NotificationManager = autoclass('android.app.NotificationManager')
 BuildVersion = autoclass('android.os.Build$VERSION')
 
 def keep_mic_alive(service):
-    channel_id = "mic_hp_channel"
-    if BuildVersion.SDK_INT >= 26:
-        channel = NotificationChannel(
-            channel_id,
-            "Mic WiFi HP Background",
-            NotificationManager.IMPORTANCE_LOW
-        )
-        notif_manager = service.getSystemService(Context.NOTIFICATION_SERVICE)
-        notif_manager.createNotificationChannel(channel)
-        builder = NotificationBuilder(service, channel_id)
-    else:
-        builder = NotificationBuilder(service)
+    wake_lock = None
+    try:
+        channel_id = "mic_hp_channel"
+        if BuildVersion.SDK_INT >= 26:
+            channel = NotificationChannel(
+                channel_id,
+                "Mic WiFi HP Background",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            notif_manager = service.getSystemService(Context.NOTIFICATION_SERVICE)
+            notif_manager.createNotificationChannel(channel)
+            builder = NotificationBuilder(service, channel_id)
+        else:
+            builder = NotificationBuilder(service)
 
-    icon_id = service.getApplicationInfo().icon
-    notification = builder \
-        .setContentTitle("Mic WiFi HP Aktif") \
-        .setContentText("Mengirim suara jernih ke TV...") \
-        .setSmallIcon(icon_id) \
-        .setOngoing(True) \
-        .build()
+        icon_id = service.getApplicationInfo().icon
+        notification = builder \
+            .setContentTitle("Mic WiFi HP Aktif") \
+            .setContentText("Mengirim suara jernih ke TV...") \
+            .setSmallIcon(icon_id) \
+            .setOngoing(True) \
+            .build()
 
-    service.startForeground(2, notification)
+        service.startForeground(2, notification)
 
-    power_manager = service.getSystemService(Context.POWER_SERVICE)
-    wake_lock = power_manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MicHP::StreamWakeLock")
-    wake_lock.acquire()
-
-    wifi_manager = service.getApplicationContext().getSystemService(Context.WIFI_SERVICE)
-    wifi_lock = wifi_manager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "MicHP::WifiLock")
-    wifi_lock.acquire()
-
-    return wake_lock, wifi_lock
+        power_manager = service.getSystemService(Context.POWER_SERVICE)
+        wake_lock = power_manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MicHP::StreamWakeLock")
+        wake_lock.acquire()
+    except Exception as e:
+        print("Warning keep_mic_alive:", e)
+    return wake_lock
 
 def clean_gain(raw_bytes, gain=1.6):
-    """Penguatan volume lembut (1.6x) agar vokal jelas tanpa distorsi pecah"""
     samples = array.array('h')
     samples.frombytes(raw_bytes)
     for i in range(len(samples)):
@@ -65,7 +62,7 @@ def clean_gain(raw_bytes, gain=1.6):
 
 def start_mic_stream():
     service = PythonService.mService
-    wake_lock, wifi_lock = keep_mic_alive(service)
+    wake_lock = keep_mic_alive(service)
 
     tv_ip = '10.55.24.151'
     config_path = os.path.join(service.getFilesDir().getAbsolutePath(), 'config.json')
@@ -79,14 +76,12 @@ def start_mic_stream():
     tv_port = 5005
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    # 22050Hz + chunk 4096 terbukti paling stabil di hotspot tanpa packet loss
     sample_rate = 22050
     channel_in = AudioFormat.CHANNEL_IN_MONO
     encoding = AudioFormat.ENCODING_PCM_16BIT
     min_buf = AudioRecord.getMinBufferSize(sample_rate, channel_in, encoding)
     chunk_size = 4096
 
-    # Gunakan MIC standar agar selalu diizinkan oleh semua tipe HP
     recorder = AudioRecord(
         MediaRecorderAudioSource.MIC,
         sample_rate, channel_in, encoding, max(min_buf, chunk_size * 2)
@@ -106,10 +101,8 @@ def start_mic_stream():
         recorder.stop()
         recorder.release()
         sock.close()
-        if wake_lock.isHeld():
+        if wake_lock and wake_lock.isHeld():
             wake_lock.release()
-        if wifi_lock.isHeld():
-            wifi_lock.release()
 
 if __name__ == '__main__':
     start_mic_stream()
