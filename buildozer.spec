@@ -13,8 +13,7 @@ requirements = python3,kivy,pyjnius
 
 orientation = portrait
 fullscreen = 0
-
-android.permissions = RECORD_AUDIO, INTERNET
+android.permissions = RECORD_AUDIO, INTERNET, ACCESS_WIFI_STATE, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE, WAKE_LOCK
 android.api = 33
 android.minapi = 21
 android.accept_sdk_license = True
