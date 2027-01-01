@@ -20,6 +20,8 @@ android.minapi = 21
 android.accept_sdk_license = True
 p4a.branch = develop
 
+services = micservice:service.py
+
 [buildozer]
 
 log_level = 2
