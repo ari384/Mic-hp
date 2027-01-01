@@ -23,7 +23,7 @@ class MicHPApp(App):
         layout = BoxLayout(orientation='vertical', padding=30, spacing=20)
         
         layout.add_widget(Label(text='Masukkan IP Android TV:', font_size='20sp', size_hint_y=0.2))
-        self.ip_input = TextInput(text='192.168.1.', multiline=False, font_size='24sp', size_hint_y=0.2)
+        self.ip_input = TextInput(text='10.55.24.151', multiline=False, font_size='24sp', size_hint_y=0.2)
         layout.add_widget(self.ip_input)
 
         self.btn_toggle = Button(text='MULAI BICARA KE TV', font_size='24sp', size_hint_y=0.4)
@@ -50,21 +50,22 @@ class MicHPApp(App):
         tv_port = 5005
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-        sample_rate = 16000
+        sample_rate = 24000
         channel_in = AudioFormat.CHANNEL_IN_MONO
         encoding = AudioFormat.ENCODING_PCM_16BIT
-        buffer_size = AudioRecord.getMinBufferSize(sample_rate, channel_in, encoding)
+        min_buf = AudioRecord.getMinBufferSize(sample_rate, channel_in, encoding)
+        chunk_size = 1024  # Kirim per 1024 byte (~21 milidetik) agar tidak delay
 
         recorder = AudioRecord(
-            MediaRecorderAudioSource.MIC,
-            sample_rate, channel_in, encoding, buffer_size
+            MediaRecorderAudioSource.VOICE_RECOGNITION,
+            sample_rate, channel_in, encoding, max(min_buf, chunk_size * 2)
         )
         recorder.startRecording()
-        audio_data = bytearray(buffer_size)
+        audio_data = bytearray(chunk_size)
 
         try:
             while self.is_streaming:
-                bytes_read = recorder.read(audio_data, 0, buffer_size)
+                bytes_read = recorder.read(audio_data, 0, chunk_size)
                 if bytes_read > 0:
                     sock.sendto(bytes(audio_data[:bytes_read]), (tv_ip, tv_port))
         except Exception as e:
